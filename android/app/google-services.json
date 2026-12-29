@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "437720422674",
+    "project_id": "reminder-pro-542d0",
+    "storage_bucket": "reminder-pro-542d0.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:437720422674:android:4254b80db13e57208f3bcb",
+        "android_client_info": {
+          "package_name": "com.example.reminder_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBBpHoOznECTH3wLxRS3PYkIGAvzfavPlc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

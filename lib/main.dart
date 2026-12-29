@@ -9,6 +9,8 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:local_auth/local_auth.dart';
+import 'package:speech_to_text/speech_to_text.dart';
+import 'package:share_plus/share_plus.dart';
 
 final FlutterLocalNotificationsPlugin notifications =
     FlutterLocalNotificationsPlugin();
@@ -18,7 +20,9 @@ Future<void> initNotifications() async {
   tz.setLocalLocation(tz.getLocation('Asia/Karachi'));
   const android = AndroidInitializationSettings('@mipmap/ic_launcher');
   await notifications.initialize(
-      settings: const InitializationSettings(android: android));
+      settings: const InitializationSettings(android: android),
+      onDidReceiveNotificationResponse: _onNotificationAction,
+      onDidReceiveBackgroundNotificationResponse: _onNotificationAction);
   await notifications
       .resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>()
@@ -27,6 +31,13 @@ Future<void> initNotifications() async {
       .resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>()
       ?.requestExactAlarmsPermission();
+}
+
+@pragma('vm:entry-point')
+Future<void> _onNotificationAction(NotificationResponse response) async {
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.setString(
+      'pendingAction', '${response.actionId ?? 'open'}|${response.payload ?? ''}');
 }
 
 void main() async {
@@ -156,7 +167,13 @@ Future<void> scheduleNotification(Reminder r) async {
     android: AndroidNotificationDetails('reminders', 'Reminders',
         channelDescription: 'Reminder notifications',
         importance: Importance.max,
-        priority: Priority.high),
+        priority: Priority.high,
+        actions: [
+          AndroidNotificationAction('done', '✅ Done',
+              cancelNotification: true),
+          AndroidNotificationAction('snooze', '⏰ Snooze 10m',
+              cancelNotification: true),
+        ]),
   );
   await notifications.zonedSchedule(
     id: r.notifId,
@@ -164,12 +181,25 @@ Future<void> scheduleNotification(Reminder r) async {
     body: r.note.isEmpty ? 'Reminder: ${r.title}' : r.note,
     scheduledDate: tz.TZDateTime.from(next, tz.local),
     notificationDetails: details,
+    payload: r.id,
     androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
     matchDateTimeComponents: r.date != null
         ? null
         : (r.days.isEmpty
             ? DateTimeComponents.time
             : DateTimeComponents.dayOfWeekAndTime),
+  );
+  // Missed-reminder re-alert after 15 minutes if not marked done
+  await notifications.cancel(id: r.notifId + 700000);
+  await notifications.zonedSchedule(
+    id: r.notifId + 700000,
+    title: '🔔 Missed: ${r.title}',
+    body: 'You missed this reminder 15 minutes ago. Tap Done or Snooze.',
+    scheduledDate:
+        tz.TZDateTime.from(next.add(const Duration(minutes: 15)), tz.local),
+    notificationDetails: details,
+    payload: r.id,
+    androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
   );
 }
 
@@ -187,6 +217,7 @@ Future<void> snoozeNotification(Reminder r) async {
     scheduledDate:
         tz.TZDateTime.now(tz.local).add(const Duration(minutes: 10)),
     notificationDetails: details,
+    payload: r.id,
     androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
   );
 }
@@ -217,19 +248,99 @@ class _ReminderAppState extends State<ReminderApp> {
   Widget build(BuildContext context) => MaterialApp(
         title: '2nd Brain',
         debugShowCheckedModeBanner: false,
-        theme: ThemeData(
-            colorSchemeSeed: Colors.deepPurple,
-            useMaterial3: true,
-            brightness: Brightness.light),
-        darkTheme: ThemeData(
-            colorSchemeSeed: Colors.deepPurple,
-            useMaterial3: true,
-            brightness: Brightness.dark),
+        theme: _premiumTheme(Brightness.light),
+        darkTheme: _premiumTheme(Brightness.dark),
         themeMode: dark ? ThemeMode.dark : ThemeMode.light,
         home: AuthGate(dark: dark, onDarkChanged: _setDark),
       );
 }
 
+
+
+// ---------- Premium Dark Purple + Gold theme ----------
+ThemeData _premiumTheme(Brightness brightness) {
+  const gold = Color(0xFFD4AF37);
+  const deepPurple = Color(0xFF3B1D6E);
+  final isDark = brightness == Brightness.dark;
+  final scheme = ColorScheme.fromSeed(
+    seedColor: deepPurple,
+    brightness: brightness,
+  ).copyWith(
+    primary: gold,
+    onPrimary: const Color(0xFF1A1207),
+    secondary: const Color(0xFF9D7BFF),
+    surface: isDark ? const Color(0xFF1E1438) : const Color(0xFFFFFBF2),
+  );
+  return ThemeData(
+    useMaterial3: true,
+    brightness: brightness,
+    colorScheme: scheme,
+    scaffoldBackgroundColor:
+        isDark ? const Color(0xFF120A24) : const Color(0xFFF6F1E7),
+    appBarTheme: AppBarTheme(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      foregroundColor: isDark ? Colors.white : deepPurple,
+      titleTextStyle: TextStyle(
+        color: isDark ? Colors.white : deepPurple,
+        fontSize: 22,
+        fontWeight: FontWeight.w800,
+        letterSpacing: 0.3,
+      ),
+    ),
+    cardTheme: CardThemeData(
+      color: isDark ? const Color(0xFF1E1438) : Colors.white,
+      elevation: isDark ? 0 : 2,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(
+          color: gold.withValues(alpha: isDark ? 0.25 : 0.35),
+        ),
+      ),
+    ),
+    floatingActionButtonTheme: const FloatingActionButtonThemeData(
+      backgroundColor: gold,
+      foregroundColor: Color(0xFF1A1207),
+      elevation: 6,
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: isDark ? const Color(0xFF241847) : Colors.white,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide(color: gold.withValues(alpha: 0.4)),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide(color: gold.withValues(alpha: 0.35)),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: const BorderSide(color: gold, width: 1.6),
+      ),
+    ),
+    chipTheme: ChipThemeData(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      side: BorderSide(color: gold.withValues(alpha: 0.45)),
+    ),
+    navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: isDark ? const Color(0xFF1A1033) : Colors.white,
+      indicatorColor: gold.withValues(alpha: 0.28),
+      labelTextStyle: WidgetStateProperty.all(
+        const TextStyle(fontWeight: FontWeight.w600),
+      ),
+    ),
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: ElevatedButton.styleFrom(
+        backgroundColor: gold,
+        foregroundColor: const Color(0xFF1A1207),
+        textStyle: const TextStyle(fontWeight: FontWeight.w800),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        padding: const EdgeInsets.symmetric(vertical: 14),
+      ),
+    ),
+  );
+}
 
 // ---------- Auth ----------
 class AuthGate extends StatelessWidget {
@@ -470,13 +581,17 @@ class _HomePageState extends State<HomePage> {
   String profileName = 'Fahad Hassan Bajwa';
   String profileEmail = '';
   bool biometricLock = false;
+  DateTime _calMonth = DateTime(DateTime.now().year, DateTime.now().month);
+  DateTime _calDay = DateTime.now();
 
   @override
   void initState() {
     super.initState();
     _load();
-    _timer = Timer.periodic(const Duration(seconds: 30),
-        (_) => setState(() => _now = DateTime.now()));
+    _timer = Timer.periodic(const Duration(seconds: 30), (_) {
+      setState(() => _now = DateTime.now());
+      _checkPendingAction();
+    });
   }
 
   @override
@@ -572,8 +687,23 @@ class _HomePageState extends State<HomePage> {
     return 'Good evening';
   }
 
+  Future<void> _checkPendingAction() async {
+    final prefs = await SharedPreferences.getInstance();
+    final pending = prefs.getString('pendingAction');
+    if (pending == null || pending.isEmpty) return;
+    await prefs.remove('pendingAction');
+    final parts = pending.split('|');
+    if (parts.length < 2) return;
+    final match = reminders.where((r) => r.id == parts[1]);
+    if (match.isEmpty) return;
+    final r = match.first;
+    if (parts[0] == 'done') _markDone(r);
+    if (parts[0] == 'snooze') snoozeNotification(r);
+  }
+
   Future<void> _delete(Reminder r) async {
     await notifications.cancel(id: r.notifId);
+    await notifications.cancel(id: r.notifId + 700000);
     try { await _cloud.doc(r.id).delete(); } catch (_) {}
     setState(() => reminders.remove(r));
     _save();
@@ -581,6 +711,7 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _markDone(Reminder r) async {
     await notifications.cancel(id: r.notifId);
+    await notifications.cancel(id: r.notifId + 700000);
     setState(() => r.completed = true);
     _save();
     if (mounted) {
@@ -620,13 +751,55 @@ class _HomePageState extends State<HomePage> {
                   children: [
                 Text(existing == null ? 'Add Reminder' : 'Edit Reminder',
                     style: Theme.of(ctx).textTheme.titleLarge),
-                const SizedBox(height: 16),
+                const SizedBox(height: 12),
+                if (existing == null) ...[
+                  const Text('Quick templates'),
+                  const SizedBox(height: 6),
+                  Wrap(spacing: 8, children: [
+                    for (final t in const [
+                      ('💊 Medicine', 'Medicine', 'Health'),
+                      ('💡 Light off', 'Light is going to be off', 'Work'),
+                      ('🧾 Pay bill', 'Pay bill', 'Bills'),
+                      ('📚 Study', 'Study time', 'Study'),
+                      ('📞 Call family', 'Call family', 'Personal'),
+                    ])
+                      ActionChip(
+                          label: Text(t.$1),
+                          onPressed: () => setSheet(() {
+                                titleCtrl.text = t.$2;
+                                category = t.$3;
+                              })),
+                  ]),
+                  const SizedBox(height: 12),
+                ],
                 TextField(
                     controller: titleCtrl,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                         labelText: 'What to remind?',
                         hintText: 'e.g. Submit CodeAlpha tasks',
-                        border: OutlineInputBorder())),
+                        border: const OutlineInputBorder(),
+                        suffixIcon: IconButton(
+                          icon: const Icon(Icons.mic,
+                              color: Color(0xFFD4AF37)),
+                          tooltip: 'Voice add',
+                          onPressed: () async {
+                            final speech = SpeechToText();
+                            final ok = await speech.initialize();
+                            if (!ok) return;
+                            await speech.listen(onResult: (result) {
+                              setSheet(() {
+                                titleCtrl.text = result.recognizedWords;
+                                final words =
+                                    result.recognizedWords.toLowerCase();
+                                if (words.contains('tomorrow')) {
+                                  oneTime = true;
+                                  pickedDate = DateTime.now()
+                                      .add(const Duration(days: 1));
+                                }
+                              });
+                            });
+                          },
+                        ))),
                 const SizedBox(height: 12),
                 TextField(
                     controller: noteCtrl,
@@ -816,6 +989,11 @@ class _HomePageState extends State<HomePage> {
             _save();
             scheduleNotification(r);
           }
+          if (v == 'share') {
+            await SharePlus.instance.share(ShareParams(
+                text:
+                    '⏰ Reminder from 2nd Brain: ${r.title}\n${r.whenText} at ${r.timeText}${r.note.isEmpty ? '' : '\n${r.note}'}\nPlease set this reminder in your phone too.'));
+          }
           if (v == 'delete') _delete(r);
         },
         itemBuilder: (_) => [
@@ -835,6 +1013,11 @@ class _HomePageState extends State<HomePage> {
                       ? Icons.notifications_off
                       : Icons.notifications_active),
                   title: Text(r.enabled ? 'Turn off' : 'Turn on'))),
+          const PopupMenuItem(
+              value: 'share',
+              child: ListTile(
+                  leading: Icon(Icons.share, color: Color(0xFFD4AF37)),
+                  title: Text('Share with family'))),
           const PopupMenuItem(
               value: 'delete',
               child: ListTile(
@@ -869,7 +1052,7 @@ class _HomePageState extends State<HomePage> {
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
             gradient: const LinearGradient(
-                colors: [Colors.deepPurple, Colors.indigo]),
+                colors: [Color(0xFF3B1D6E), Color(0xFF120A24)]),
             borderRadius: BorderRadius.circular(20)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Row(children: [
@@ -999,7 +1182,7 @@ class _HomePageState extends State<HomePage> {
       Center(
           child: CircleAvatar(
               radius: 44,
-              backgroundColor: Colors.deepPurple,
+              backgroundColor: Color(0xFFD4AF37),
               child: Text(initials,
                   style: const TextStyle(fontSize: 32, color: Colors.white)))),
       const SizedBox(height: 12),
@@ -1123,10 +1306,98 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+
+  Widget _calendar() {
+    const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+    final first = DateTime(_calMonth.year, _calMonth.month, 1);
+    final daysInMonth = DateTime(_calMonth.year, _calMonth.month + 1, 0).day;
+    final startOffset = first.weekday - 1;
+    bool hasReminder(DateTime d) => active.any((r) {
+          if (r.date != null) {
+            final rd = DateTime.parse(r.date!);
+            return rd.year == d.year && rd.month == d.month && rd.day == d.day;
+          }
+          return r.days.isEmpty || r.days.contains(d.weekday);
+        });
+    final dayReminders = active.where((r) {
+      if (r.date != null) {
+        final rd = DateTime.parse(r.date!);
+        return rd.year == _calDay.year && rd.month == _calDay.month && rd.day == _calDay.day;
+      }
+      return r.days.isEmpty || r.days.contains(_calDay.weekday);
+    }).toList();
+    return ListView(padding: const EdgeInsets.all(16), children: [
+      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+        IconButton(
+            icon: const Icon(Icons.chevron_left),
+            onPressed: () => setState(() =>
+                _calMonth = DateTime(_calMonth.year, _calMonth.month - 1))),
+        Text('${months[_calMonth.month - 1]} ${_calMonth.year}',
+            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+        IconButton(
+            icon: const Icon(Icons.chevron_right),
+            onPressed: () => setState(() =>
+                _calMonth = DateTime(_calMonth.year, _calMonth.month + 1))),
+      ]),
+      const SizedBox(height: 8),
+      Row(children: [
+        for (final n in const ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'])
+          Expanded(child: Center(child: Text(n, style: const TextStyle(fontWeight: FontWeight.w600))))
+      ]),
+      const SizedBox(height: 8),
+      GridView.builder(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 7),
+        itemCount: startOffset + daysInMonth,
+        itemBuilder: (_, i) {
+          if (i < startOffset) return const SizedBox();
+          final day = i - startOffset + 1;
+          final d = DateTime(_calMonth.year, _calMonth.month, day);
+          final selected = d.year == _calDay.year && d.month == _calDay.month && d.day == _calDay.day;
+          final today = d.year == _now.year && d.month == _now.month && d.day == _now.day;
+          return InkWell(
+            onTap: () => setState(() => _calDay = d),
+            child: Container(
+              margin: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: selected ? const Color(0xFFD4AF37) : null,
+                border: today && !selected
+                    ? Border.all(color: const Color(0xFFD4AF37), width: 2)
+                    : null,
+              ),
+              child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Text('$day',
+                    style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: selected ? const Color(0xFF1A1207) : null)),
+                if (hasReminder(d))
+                  Container(
+                      width: 6, height: 6,
+                      decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: selected ? const Color(0xFF1A1207) : const Color(0xFFD4AF37))),
+              ]),
+            ),
+          );
+        },
+      ),
+      const SizedBox(height: 16),
+      Text('Reminders on ${_calDay.day} ${months[_calDay.month - 1]}',
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+      const SizedBox(height: 8),
+      if (dayReminders.isEmpty)
+        const Text('No reminders this day.')
+      else
+        for (final r in dayReminders) _reminderTile(r),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final pages = [_dashboard(), _allReminders(), _profile()];
-    final titles = ['Dashboard', 'My Reminders', 'Profile'];
+    final pages = [_dashboard(), _allReminders(), _calendar(), _profile()];
+    final titles = ['Dashboard', 'My Reminders', 'Calendar', 'Profile'];
     return Scaffold(
       appBar: AppBar(
         title: Text('⏰ 2nd Brain — ${titles[_tab]}'),
@@ -1136,7 +1407,7 @@ class _HomePageState extends State<HomePage> {
               onPressed: () => widget.onDarkChanged(!widget.dark)),
         ],
       ),
-      floatingActionButton: _tab == 2
+      floatingActionButton: _tab == 3
           ? null
           : FloatingActionButton.extended(
               onPressed: () => _addOrEdit(),
@@ -1155,6 +1426,10 @@ class _HomePageState extends State<HomePage> {
               icon: Icon(Icons.list_alt_outlined),
               selectedIcon: Icon(Icons.list_alt),
               label: 'Reminders'),
+          NavigationDestination(
+              icon: Icon(Icons.calendar_month_outlined),
+              selectedIcon: Icon(Icons.calendar_month),
+              label: 'Calendar'),
           NavigationDestination(
               icon: Icon(Icons.person_outline),
               selectedIcon: Icon(Icons.person),
